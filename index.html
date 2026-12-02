@@ -1,0 +1,986 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Zite-Airtable Map</title>
+<style>
+/* Layout: a drawing sheet with three columns (Zite-only data | screens | Airtable) and links drawn between them. */
+:root {
+  --bg: #f3f5f3;
+  --surface: #ffffff;
+  --sheet: #fbfcfb;
+  --ink: #1c272c;
+  --muted: #5d6a70;
+  --line: #d2d9d6;
+  --grid: #e9ede9;
+  --at: #1f6c8c;
+  --zt: #b05f1a;
+  --dead: #899094;
+  --mail: #6a58a8;
+  --del: #c23e2a;
+  --uns: #b88700;
+  --key: #7b4db3;
+  --shadow: rgba(20, 30, 35, 0.16);
+  --f-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --f-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #11171a; --surface: #182126; --sheet: #141c20; --ink: #e2e8e6; --muted: #95a3a9; --line: #2b373c; --grid: #1b2529;
+    --at: #5fb2d3; --zt: #e39a58; --dead: #7f898e; --mail: #a99de2; --del: #f07560; --uns: #e3bb3d; --key: #b78fe9; --shadow: rgba(0, 0, 0, 0.5);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #11171a; --surface: #182126; --sheet: #141c20; --ink: #e2e8e6; --muted: #95a3a9; --line: #2b373c; --grid: #1b2529;
+  --at: #5fb2d3; --zt: #e39a58; --dead: #7f898e; --mail: #a99de2; --del: #f07560; --uns: #e3bb3d; --key: #b78fe9; --shadow: rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.45 var(--f-ui); }
+[hidden] { display: none !important; }
+
+.page {
+  max-width: 1320px; margin: 0 auto;
+  padding-block: 16px 24px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+
+/* Header with a drawing title block */
+.top { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-end; justify-content: space-between; margin-bottom: 10px; }
+.top > div { min-width: 0; }
+.eyebrow { margin: 0 0 2px; font-size: 11px; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+h1 { margin: 0; font-size: 22px; line-height: 1.15; letter-spacing: -0.01em; text-wrap: balance; }
+.lede { margin: 4px 0 0; color: var(--muted); max-width: 64ch; }
+.sheetblock { display: grid; grid-template-columns: repeat(3, auto); margin: 0; border: 1px solid var(--ink); background: var(--surface); }
+.sheetblock div { padding: 4px 10px; border-left: 1px solid var(--ink); }
+.sheetblock div:first-child { border-left: 0; }
+.sheetblock dt { font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.sheetblock dd { margin: 0; font-family: var(--f-mono); font-size: 11.5px; white-space: nowrap; }
+
+/* Controls */
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 8px 0; }
+.views { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.views button { font: inherit; font-size: 13px; padding: 6px 12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.views button[aria-selected="true"] { background: var(--ink); color: var(--surface); }
+.views button:focus-visible, .search input:focus-visible, .toggle input:focus-visible { outline: 2px solid var(--at); outline-offset: 2px; }
+.search input { font: inherit; font-size: 13px; padding: 6px 10px; width: 230px; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
+.toggle { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.legend svg { flex: none; }
+.sw { display: inline-block; width: 14px; height: 12px; border-radius: 2px; }
+.sw-muted { border: 1px dashed var(--muted); }
+.hint { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
+
+/* Map */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.map-scroll {
+  min-width: 0; overflow-x: auto;
+  background-color: var(--sheet);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+  border: 1px solid var(--line); border-radius: 6px;
+}
+.map-inner { position: relative; width: max-content; min-width: 100%; padding: 14px 16px 22px; }
+.cols { position: relative; z-index: 1; display: grid; column-gap: var(--gap, 80px); align-items: start; }
+svg.links { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; overflow: visible; }
+
+.col-hd { padding-bottom: 6px; margin-bottom: 4px; border-bottom: 2px solid var(--colc, var(--ink)); }
+.col-z { --colc: var(--zt); }
+.col-a, .col-b { --colc: var(--at); }
+.col-hd h3 { margin: 0; font-size: 13px; line-height: 1.25; }
+.col-hd p { margin: 2px 0 0; font-size: 11.5px; color: var(--muted); }
+.grp h4 { margin: 12px 0 4px; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.nodes { display: flex; flex-direction: column; gap: 4px; }
+.nodes.placed { position: relative; }
+.nodes.placed > .node { position: absolute; left: 0; right: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+
+.node {
+  --mk: var(--ink);
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 24px;
+  padding: 3px 7px 3px 8px;
+  font: inherit; font-size: 12.5px; line-height: 1.2; text-align: left; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--mk); border-radius: 3px;
+  cursor: pointer; transition: opacity 0.15s, box-shadow 0.15s, border-color 0.15s;
+}
+.node .lb { flex: 1; min-width: 0; }
+.node .ct { font-family: var(--f-mono); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.node .tag { font-size: 9px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); border-radius: 2px; padding: 0 3px; white-space: nowrap; }
+.node:hover { border-color: var(--mk); }
+.node:focus-visible { outline: 2px solid var(--at); outline-offset: 2px; }
+.node.chip { width: auto; min-height: 20px; padding: 1px 6px; font-size: 11.5px; color: var(--muted); background: transparent; border: 1px dashed var(--line); }
+
+.t-zite, .c-z { --mk: var(--zt); }
+.t-at, .t-base, .c-a { --mk: var(--at); }
+.t-at.u-r { --mk: color-mix(in srgb, var(--at) 40%, var(--surface)); }
+.t-at.u-d, .is-dead { --mk: var(--dead); }
+.t-outside { --mk: var(--muted); }
+.t-mail, .c-m { --mk: var(--mail); }
+.is-muted { --mk: var(--line); color: var(--muted); border-style: dashed; border-left-style: solid; }
+
+.fl { display: inline-flex; gap: 3px; align-items: center; }
+.fl i { display: block; width: 7px; height: 7px; }
+.fl .del { background: var(--del); }
+.fl .uns { width: 8px; background: var(--uns); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.fl .key { background: var(--key); border-radius: 50%; }
+
+.lk { fill: none; stroke-width: 1.2; opacity: 0.22; transition: opacity 0.15s; }
+.lk-a { stroke: var(--at); }
+.lk-z { stroke: var(--zt); }
+.lk-m { stroke: var(--mail); }
+.lk-d { stroke: var(--dead); stroke-dasharray: 2 3; }
+.lk-r { stroke-dasharray: 5 4; }
+.noreads .lk-r { display: none; }
+.has-active .node:not(.on) { opacity: 0.3; }
+.has-active .lk { opacity: 0.05; }
+.has-active .lk.on { opacity: 0.95; stroke-width: 2; }
+.node.on { box-shadow: 0 0 0 1px var(--mk); }
+.node.sel { box-shadow: 0 0 0 2px var(--mk); }
+.node.match { outline: 2px solid var(--uns); outline-offset: 1px; }
+.is-static .lk { opacity: 0.7; stroke-width: 1.4; }
+.is-static .node { cursor: default; }
+
+/* Detail panel */
+.panel {
+  position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px;
+}
+.panel .kind { margin: 0; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); font-weight: 600; padding-right: 56px; }
+.panel h2 { margin: 4px 0 2px; font-size: 18px; line-height: 1.2; text-wrap: balance; }
+.panel .meta { margin: 0 0 6px; font-family: var(--f-mono); font-size: 12px; color: var(--muted); }
+.panel p { margin: 6px 0; }
+.panel .muted { color: var(--muted); }
+.panel h3 { margin: 14px 0 6px; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.panel .close { position: absolute; top: 10px; right: 10px; font: inherit; font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--muted); cursor: pointer; }
+.rel { display: flex; flex-wrap: wrap; gap: 4px; }
+.relbtn { --mk: var(--ink); font: inherit; font-size: 12px; padding: 2px 7px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--mk); border-radius: 3px; cursor: pointer; text-align: left; }
+.relbtn:hover { border-color: var(--mk); }
+.relbtn:focus-visible { outline: 2px solid var(--at); outline-offset: 2px; }
+.flags, .notes { margin: 6px 0; padding-left: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.flags li { display: flex; gap: 8px; align-items: baseline; }
+.flags .fl { flex: none; transform: translateY(1px); }
+.notes li { position: relative; padding-left: 12px; }
+.notes li::before { content: ""; position: absolute; left: 2px; top: 0.6em; width: 4px; height: 4px; border-radius: 50%; background: var(--muted); }
+.stats { display: grid; grid-template-columns: 1fr auto; gap: 0; margin: 10px 0 0; border-top: 1px solid var(--line); }
+.stats div { display: contents; }
+.stats dt, .stats dd { padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.stats dt { color: var(--muted); }
+.stats dd { margin: 0; font-family: var(--f-mono); text-align: right; font-variant-numeric: tabular-nums; }
+
+.foot { margin: 12px 0 0; font-size: 12px; color: var(--muted); }
+.foot a { color: var(--at); }
+
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .panel {
+    position: fixed; top: auto; z-index: 20; max-height: 50vh;
+    left: max(10px, env(safe-area-inset-left, 0px)); right: max(10px, env(safe-area-inset-right, 0px));
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 8px 30px var(--shadow);
+  }
+  .panel:not(.has-sel) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .node, .lk { transition: none; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div>
+      <p class="eyebrow">Zite-Airtable Integration</p>
+      <h1>Zite-Airtable Map</h1>
+      <p class="lede">Every Empire app screen, the tables it saves to and reads from, and how all the Zite apps connect to Airtable.</p>
+    </div>
+    <dl class="sheetblock">
+      <div><dt>Checked</dt><dd>Nov 26 to 27, 2026</dd></div>
+      <div><dt>Counts as of</dt><dd>Nov 27</dd></div>
+      <div><dt>Method</dt><dd>Read only</dd></div>
+    </dl>
+  </header>
+
+  <nav class="toolbar" aria-label="Map controls">
+    <div class="views" role="tablist">
+      <button type="button" role="tab" data-view="empire" aria-selected="true">Empire app: screens and tables</button>
+      <button type="button" role="tab" data-view="apps" aria-selected="false">All apps and connections</button>
+    </div>
+    <label class="search"><input id="q" type="search" placeholder="Find a screen or table" aria-label="Find a screen or table" autocomplete="off"></label>
+    <label class="toggle" id="reads-wrap"><input id="reads" type="checkbox" checked> Show reads</label>
+  </nav>
+  <div class="legend" id="legend"></div>
+  <p class="hint">Hover or click any box to see what it connects to. Click it again, or press Escape, to clear.</p>
+
+  <main class="layout">
+    <div class="map-scroll"><div class="map-inner" id="map"></div></div>
+    <aside class="panel" id="panel" aria-live="polite"></aside>
+  </main>
+
+  <p class="foot">Nothing was changed in Zite or Airtable during the check. Details are in the Zite-Airtable Integration page.</p>
+</div>
+<script>
+/* Zite-Airtable map: data and renderer.
+   Source: read-only check of Nov 26 to 27, 2026. Row counts as of Nov 27.
+   Used by zite-airtable-map.html (interactive, embedded in Notion) and the render-zite-*.html pages (PNGs). */
+(function () {
+  'use strict';
+
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  var N = {};
+  var FLAG_NAMES = { del: 'Saving deletes rows', uns: 'A field is not saved', key: 'Holds or sends logins' };
+
+  function add(id, label, o) { o = o || {}; o.id = id; o.label = label; N[id] = o; return id; }
+  function fl(t, text) { return { t: t, text: text }; }
+
+  /* ---------- Zite database tables (Empire workspace) ---------- */
+  add('z:dpc', 'Daily Permit Checks', { type: 'zite', rows: 60, desc: 'One row per daily permit check: status, short note, Flag to PM, inspection requested, Durham ROW request submitted, checked by.' });
+  add('z:ap', 'Active Permits', { type: 'zite', rows: 10, desc: 'The permit list for the daily check-in: permit type and number, jurisdiction, portal, portal link and login, permit status, notes.', notes: ['Kept by hand. No screen creates these rows.', 'Separate from Airtable Permits. A permit added to one does not appear in the other.', 'Read only by Daily Check-In. The Cresta and Easthaven apps do not read it.'], flags: [fl('key', 'Holds portal usernames and passwords.')] });
+  add('z:ce', 'Calendar Events', { type: 'zite', rows: 1, desc: 'Entries typed into the Zite calendar: title, type, business unit, time, project, location, notes.' });
+  add('z:ir', 'Inspection Requests', { type: 'zite', rows: 1, desc: 'Inspection requests: inspection type, portal, access code and notes, requested date, status.', notes: ['Does not create an Airtable inspection.'] });
+  add('z:pr', 'Permit Requests', { type: 'zite', rows: 0, desc: 'Permit requests: permit type, city, county, agency, needed by, status, notes.', notes: ['Does not create an Airtable permit.'] });
+  add('z:td', 'Todo Details', { type: 'zite', rows: 3, desc: 'Requested by and tagged contact for each to-do, linked to the Airtable to-do.' });
+  add('z:pwt', 'Proposal Workflow Tasks', { type: 'zite', rows: 15, desc: 'Checklist progress for each proposal: task, order, status, completed date.' });
+  add('z:pds', 'Project Detailed Status', { type: 'zite', rows: 14, desc: 'Detailed status text and admin hold for each project, with who updated it and when.' });
+  add('z:ww', 'Weekly Wins', { type: 'zite', rows: 4, desc: 'Weekly summary and wins for each day, per project.' });
+  add('z:wn', 'Weekly Notes', { type: 'zite', rows: 9, desc: 'A note for each day of the week, per project.' });
+  add('z:puh', 'Project Update History', { type: 'zite', rows: 3, desc: 'Project updates from the Cresta Cottages app: update text, status, phase, priority, critical items, week, who submitted.', notes: ['The Cresta app also saves each update in its own Airtable base.'] });
+
+  /* ---------- Airtable tables, Project Command Center ---------- */
+  function at(id, label, rows, use, desc, notes) { return add(id, label, { type: 'at', rows: rows, use: use, desc: desc, notes: notes }); }
+  // Written by a Zite screen (31)
+  at('a:proj', 'Projects', 24, 'w', 'One record per project and per child unit.', ['Read by almost every screen, including every project picker.', 'The scoreboard counts the Status field, not Project Status.']);
+  at('a:pty', 'Properties', 23, 'w', 'Property and due-diligence details.');
+  at('a:pt', 'Project Tasks', 411, 'w', 'Tasks per project, mostly from workflow templates.', ['Only 6 projects got the full 37-task template in one block.']);
+  at('a:ms', 'Milestones', 152, 'w', 'Project milestones. The wizard adds 10 defaults.', ['31 are linked to no project.']);
+  at('a:msch', 'Master Schedule', 21, 'w', 'Schedule items from the Master Project Schedule section.');
+  at('a:tt', 'Template Tasks', 161, 'w', 'The task lists inside each workflow template.', ['Mostly set up directly in Airtable. The MIC "Add to template" checkbox is the only Zite screen that adds to it.']);
+  at('a:prm', 'Permits', 76, 'w', 'Permits per project. Generated permits start as Not Started.', ['Separate from the Zite Active Permits list used by Daily Check-In.', '13 permits are linked to no project.']);
+  at('a:rc', 'Review Cycles', 56, 'w', 'Review cycles per permit. The wizard adds 4 defaults.', ['13 are linked to no project.']);
+  at('a:insp', 'Inspections', 173, 'w', 'Inspections per project. Generated ones start as Not Scheduled.', ['8 setups added the default 14. Others differ.', '31 are linked to no project.']);
+  at('a:ag', 'Agency List', 11, 'w', 'Permitting agencies.', ['All 11 were entered in Airtable on Nov 1. "Add agency" in Zite has never been used.']);
+  at('a:con', 'Contacts', 40, 'w', 'Everyone: clients, reviewers, subcontractors, vendors.', ['The Zite Contacts screen shows only people with a Project Contacts row.', 'Jane Doe (Nov 26) is a test entry being deleted.']);
+  at('a:pc', 'Project Contacts', 10, 'w', 'Links a person to a project.', ['The only people the Zite Contacts screen and the To-Do tag list show.']);
+  at('a:cli', 'Clients', 13, 'w', 'Client companies.', ['MIC projects keep client details as text and create no Clients record.']);
+  at('a:deal', 'Deals', 1, 'w', 'Sales deals. The one row was created Nov 9.');
+  at('a:prop', 'Proposals', 3, 'w', 'Proposals and their status.');
+  at('a:todo', 'To Do', 20, 'w', 'To-dos. Requested by and the tagged contact are kept in the Zite database.');
+  at('a:iss', 'Issues', 3, 'w', 'Open and closed issues.');
+  at('a:pa', 'Project Activities', 33, 'w', 'Activity log per project.');
+  at('a:dr', 'Daily Reports', 16, 'w', 'Daily field reports.');
+  at('a:co', 'Change Orders', 2, 'w', 'Change orders per project.');
+  at('a:risk', 'Project Risks', 1, 'w', 'Project risks.', ['The one row is a sample from when the base was built (Jun to Jul).']);
+  at('a:pcom', 'Project Communications', 3, 'w', 'Communications logged in the wizard.');
+  at('a:mtg', 'Project Meetings', 2, 'w', 'Meetings from the Meeting Log and calendar items.');
+  at('a:call', 'Call Log', 4, 'w', 'Scheduled and logged calls.');
+  at('a:proc', 'Procurement', 3, 'w', 'Procurement items.');
+  at('a:asset', 'Project Assets & Resources', 4, 'w', 'Project assets and resources.');
+  at('a:pay', 'Payments', 9, 'w', 'Payment schedule, plus everything from the Budget, Purchase Orders, Invoices and Draw Requests sections.', ['The Airtable tables named Draw Requests, Purchase Orders and Owner Invoices get nothing from Zite.']);
+  at('a:exp', 'Project Expenses', 3, 'w', 'Project expenses.');
+  at('a:ven', 'Vendors', 2, 'w', 'Vendors. Added when an expense names a new vendor.');
+  at('a:len', 'Lenders', 1, 'w', 'Lenders.', ['The one row is a sample from when the base was built (Jun to Jul).']);
+  at('a:fee', 'Fee Schedule', 15, 'w', 'MTB fee schedules.');
+  // Read by Zite, never written (5)
+  at('a:wft', 'Workflow Templates', 15, 'r', 'Workflow templates.', ['The proposal checklist and the MIC tap workflow find their templates by fixed record ID. Recreating either template would break them.']);
+  at('a:wty', 'Workflow Types', 58, 'r', 'Workflow types for the wizard lists.');
+  at('a:ppr', 'Project Profiles', 1, 'r', 'Project profiles for the wizard lists.', ['The one row is a sample.']);
+  at('a:ipt', 'Internal Project Team', 5, 'r', 'Team members for the Assigned To, team and deal owner pickers.', ['4 entered Nov 1 and 1 on Nov 24.']);
+  at('a:ptyp', 'Permit Types', 22, 'r', 'Permit types for the Permit Requests list.', ['1 from Jul 3 and 21 entered Nov 1.']);
+  // Written only by code no screen opens (5)
+  at('a:ent', 'Entitlements', 0, 'd', 'Entitlements.', ['Only the unused "Add Entitlement" action writes here. An Airtable list page reads it.']);
+  at('a:cert', 'Certificates & Closeouts', 1, 'd', 'Certificates and closeouts.', ['Only the unused "Add Certificate" action writes here.']);
+  at('a:pf', 'Project Files', 1, 'd', 'Project files.', ['The Zite Documents section does not save here.']);
+  at('a:pb', 'Project Budget', 297, 'd', 'Budget lines from the old wizard budget step.', ['Nothing added after Oct 23.', '93 lines are linked to no project.']);
+  at('a:pli', 'Proposal Line Items', 1, 'd', 'Proposal line items.', ['The line item form has no button leading to it.']);
+  // Not used by Zite (29)
+  var UNUSED = [
+    ['Departments', 13, 'All 13 entered in the same second on Nov 3. Link fields on Inspections, Contacts and Agency List point to it, but Zite fills none of them.'],
+    ['Contractors', 2, 'Entered Oct 4 and Nov 1.'],
+    ['Draw Requests', 2, 'The Zite Draw Requests section saves to Payments instead.'],
+    ['Purchase Orders', 1, 'The Zite Purchase Orders section saves to Payments instead.'],
+    ['Owner Invoices', 1, 'The Zite Invoices section saves to Payments instead.'],
+    ['Subcontract Agreements', 1, 'The Zite section with this name saves to Contacts instead.'],
+    ['Project Photos', 1, 'The Zite Photos section opens the general project form instead.'],
+    ['Regulatory Milestones', 1, 'Created Sep 27.'],
+    ['Agent Event Log', 1, 'Created Oct 5.'],
+    ['Approvals', 0], ['Project Lessons Learned', 0, 'The only table with a Created By field.'],
+    ['Project Decisions', 1], ['_views_Project Decisions', 1], ['Punch List & Closeout', 1], ['Warranty', 1],
+    ['Project Updates', 1], ['Client Selections', 1], ['Client Financial Snapshot', 1],
+    ['Project Budgets', 1, 'A separate table from Project Budget.'], ['Project Financial Summary', 1],
+    ['Proposal Follow-Ups', 1], ['Workflow Phases', 1], ['Workflow Tasks', 1], ['Inspection Types', 1],
+    ['Budget Categories', 1], ['Jobsite Assets', 1], ['Required Documents', 1],
+    ['Development Deliverables', 1], ['Development Approvals', 1]
+  ];
+  var unusedIds = UNUSED.map(function (u, i) {
+    var note = u[2] || (u[1] === 1 ? 'One sample row from when the base was built (Jun to Jul).' : 'Empty.');
+    return at('a:u' + i, u[0], u[1], 'u', 'Not read or written by any Zite screen.', [note]);
+  });
+
+  /* ---------- Empire app screens ---------- */
+  function sc(id, label, o) { o.type = o.type || 'screen'; return add(id, label, o); }
+  sc('s:score', 'Scoreboard and Flags', { desc: 'Counts across the portfolio at the top of the main menu, loaded fresh from Airtable each time.', notes: ['Active Projects counts the Status field (Active, In Progress, Planning, Planned, Pre-Construction), not Project Status.', 'Projects saved from the MIC or MTB form, as child projects, or as drafts fill only Project Status, so they are not counted until the status box is saved.', 'Need Attention counts only "Yellow - Needs Attention". Orange and Red are not counted.', 'Clicking an item opens that record to edit.'] });
+  sc('s:daily', 'Daily Permit & Inspection Check-In', { short: 'Daily Check-In', desc: "Today's check for each permit: status, short note, Flag to PM, inspection requested, Durham ROW request.", notes: ['Lists permits from the Zite Active Permits table, not from Airtable Permits. A permit added in Airtable does not show here.', 'Permits marked Closed are hidden.', 'Also shows scheduled inspections (Airtable inspections with a date, plus Zite calendar entries of type Inspection) and the inspection request list.'], flags: [fl('key', 'Loading the screen sends the portal usernames and passwords to the browser of anyone signed in who opens it.')] });
+  sc('s:permreq', 'Permit Requests', { desc: 'Project, permit type, city, county, agency, needed by, status, notes.', notes: ['Saves only in the Zite database (0 rows so far). It does not create an Airtable permit.', '"Add agency" creates a row in Airtable Agency List. It has never been used.'] });
+  sc('s:inspreq', 'Inspection Requests', { desc: 'Project, inspection type, portal, lock box or gate code, requested date, access notes, status.', notes: ['Saves only in the Zite database (1 row). It does not create an Airtable inspection.'] });
+  sc('s:todo', 'To-Do List', { desc: 'Task, requested by, tagged contact, assigned to, due date, priority, status, project, notes.', notes: ['The to-do goes to Airtable To Do. Requested by and the tagged contact are saved separately in the Zite database.', 'Only the 10 project contacts can be tagged.', 'The same list opens from Communications, To Do.'], flags: [fl('del', 'Deleting a to-do deletes it from Airtable.')] });
+  sc('s:deals', 'Deals', { desc: 'Name, client, owner, stage, status, property address, anticipated revenue, expected close, next action, notes.' });
+  sc('s:props', 'Proposals', { desc: 'Create a proposal, update its status, convert an accepted proposal, and track its checklist.', notes: ['A client typed in (not picked) creates a Clients row with status Lead, unless that exact name exists.', 'A contact typed in creates a Contacts row with name, email and phone only, linked to nothing.', 'Convert to Project opens the setup wizard with the details filled in.', 'The checklist board tracks tasks from the Proposals template in the Zite database. The template is found by a fixed record ID.'] });
+  sc('s:plist', 'Projects list', { desc: 'The project list, with filters by business unit, status and health.', notes: ['Add New Project asks for the lead unit: EDP or MP3 opens the setup wizard, MIC and MTB open their intake forms.', 'Opening a project follows its Lead Business Unit: MIC form, MTB form, EDP editor, or the "Choose what to update" checklist for anything else.'] });
+  sc('s:status', 'Status box', { desc: 'Project Status, Current Phase, Project Health, Detailed Status and Admin Hold. Appears on the MIC, MTB, EDP and update screens.', notes: ['Saving writes both Project Status and Status in Airtable.', 'Detailed Status and Admin Hold are saved only in the Zite database.'] });
+  sc('s:w1', '1. Project details', { desc: 'Name, address, county, scope, region, level, investment type, parent project, client, property and due-diligence details, weekly wins.', notes: ['Has its own client picker that can add a new client.', 'Proposal conversions skip the property and due-diligence details.', 'The wizard always saves Lead Business Unit as EDP, so MP3 projects become EDP.', 'Weekly wins are saved only in the Zite database. They are also entered in the EDP editor.'] });
+  sc('s:w2', '2. Schedule and milestones', { desc: 'Start date, milestones, the workflow schedule from a template, and child projects.', notes: ['Creates 10 default milestones.', 'Tasks come from the chosen workflow template.'], flags: [fl('del', "Saving deletes this project's milestones that were removed on screen.")] });
+  sc('s:w3', '3. Project execution', { desc: 'Generated permits, review cycles and inspections, editable before saving.', notes: ['Defaults: 4 permits, 4 review cycles, 14 inspections.', 'Permits start as Not Started, inspections as Not Scheduled.', 'The extra utility permits are never added, because the project goal page no longer opens.', 'The agency picker can add to Agency List.'], flags: [fl('del', "Saving deletes this project's permits, review cycles and inspections that were removed on screen.")] });
+  sc('s:w4', '4. Project operations', { desc: 'Activities, action items, risks, issues, change orders, communications, daily reports.', notes: ['Action items are saved as Project Tasks.'] });
+  sc('s:w5', '5. Procurement and assets', { desc: 'Procurement items and project assets and resources.', notes: ['Contract, financing and payment schedule moved to Executive Update.'] });
+  sc('s:w6', '6. Review and finish', { desc: 'Health check, then Activate or Save as draft.', notes: ['Activate fills Status, so the project counts on the scoreboard. Save as draft does not.', 'Links the proposal when the project came from one, and logs an activity.'] });
+  sc('s:wl', 'Wizard pick lists', { desc: 'Drop-down lists used across the wizard pages: workflow types, project profiles, team members, vendors, lenders and contacts.' });
+  sc('s:mic', 'MIC intake', { desc: 'Addresses, client and company, scope, site plan, contract and deposit, status, dates, DOT or EA details, permits, inspections, tasks, notes.', notes: ['Client details are saved as text on the project. No Clients record is created.', 'Tasks come from the Water and/or Sewer Tap template (found by a fixed record ID). A checkbox can add a new task to that template.', 'Status mapping: Not Started to Intake, Deposit Paid or Scheduled to Pre-Construction, In Progress to Active, Stalled to On Hold, Completed to Complete, Withdrawn to canceled.', 'The progress meter only reads.'], flags: [fl('del', 'Removing a permit, inspection or task and saving deletes it from Airtable.'), fl('uns', 'For an issued permit, the submission and issue dates are not saved.')] });
+  sc('s:mtb', 'MTB intake', { desc: 'Addresses, client, scope, contract amount, fee schedules, a task plan, permits with review cycles, inspections, contacts, weekly notes.', notes: ['The task plan starts from a template or is built by hand.'] });
+  sc('s:u_ms', 'Master Project Schedule', { desc: 'Schedule items for the project, shown with its milestones.', flags: [fl('del', 'Removing a schedule item and saving deletes it.')] });
+  sc('s:u_pt', 'Project Tasks (Status & Dates)', { desc: 'Task status and dates.' });
+  sc('s:u_si', 'Scheduled Items, Actions & Tasks', { desc: 'Calendar items go to Project Meetings, calls to Call Log, milestones to Milestones, tasks and action items to Project Tasks.' });
+  sc('s:u_prop', 'Properties', { desc: 'Property details for the project.' });
+  sc('s:u_child', 'Child Projects', { desc: 'Units or sub-projects under a parent, each with its own tasks.' });
+  sc('s:u_gen', 'General, Schedule, Financial, Documents, Photos, Notes', { desc: 'All of these save fields on the project record.', notes: ['Documents, Photos and Notes open the General Information form. There is no document, photo or note field.', 'Nothing goes to the Project Files or Project Photos tables.'], flags: [fl('uns', 'Financial Health and Financial Notes are on the Financial Information form but are not saved.')] });
+  sc('s:u_pay', 'Budget, Purchase Orders, Invoices, Draw Requests', { desc: 'All four save to Payments, not to the Airtable tables with those names.' });
+  sc('s:u_exp', 'Expenses', { desc: 'Project expenses. A new vendor adds a row to Vendors.' });
+  sc('s:u_sub', 'Subcontract Agreements', { desc: 'Adds a person to Contacts or links an existing one to the project through Related Projects. Not the Subcontract Agreements table.', notes: ['Subcontractors do not show on the Zite Contacts screen.'] });
+  sc('s:u_co', 'Change Orders', { desc: 'Change orders for the project.' });
+  sc('s:u_pi', 'Permits, Inspections', { desc: 'Permits with a review cycles editor, inspections, and an inspector picker that can add people.', flags: [fl('del', 'Removing a permit, inspection or review cycle and saving deletes it.')] });
+  sc('s:u_cu', 'Client Updates', { desc: 'Edits a person in Contacts.' });
+  sc('s:u_wn', 'Weekly Notes', { desc: 'A note for each day of the week.' });
+  sc('s:cal', 'Calendar', { desc: 'Zite calendar entries plus Airtable inspections and task dates in one view.', notes: ['Add Entry saves only to the Zite database.', 'Inspections and tasks show here but are edited on other screens.'] });
+  sc('s:wins', 'Weekly Wins', { desc: 'Weekly wins grouped by parent project.', notes: ['Wins are entered on page 1 of the setup wizard and in the EDP editor.'] });
+  sc('s:contacts', 'Contacts', { desc: 'Lists Project Contacts (10), with phone and email from Contacts and the company from Clients.', notes: ['People in Contacts without a Project Contacts row do not appear, which is why it shows 10 and Airtable has 40.', 'Saving matches an existing person by email first, then by name.', 'Leaving Company blank when editing clears it.', 'Remove from Project only unlinks.'] });
+  sc('s:call', 'Call Log', { desc: 'Schedule, log or update calls.', notes: ['The contact list reads the first 100 people in Contacts (all 40 today).'] });
+  sc('s:meet', 'Meeting Log', { desc: 'Schedule or record meetings and their outcome.' });
+  sc('s:exec', 'Executive Update', { desc: 'Contract amount, estimated cost and net profit, contract and billing type, financing, lender, payment schedule.' });
+  sc('s:cresta', 'Cresta Cottages Update Hub', { type: 'outside', desc: 'A separate Zite app in the same workspace. Each project update is saved here and in its own Airtable base.' });
+  sc('s:hand', 'Typed into the Zite database', { type: 'outside', desc: 'No screen creates Active Permits rows. They are added by hand in the Zite Database tab.' });
+  sc('s:dead', 'Code no screen opens', { type: 'outside', dead: true, desc: 'Quick Status Update, Clients Center, the wizard client and contact sections, the Project Objectives page, proposal line items and lifecycle, the old budget step, the single-page Create Project form, the project files section, and unused actions inside live functions.', notes: ['Nothing runs today. If switched back on, this code would write to these five tables.'] });
+
+  /* Empire edges: [from, to, kind]. w = saves, r = reads only, d = written only by unreachable code. */
+  var E = [];
+  function e(from, list, k) { list.split(' ').forEach(function (t) { E.push([from, t, k]); }); }
+  e('s:score', 'a:proj a:prop', 'r'); e('s:score', 'a:pt a:insp a:prm a:todo a:iss', 'w');
+  e('s:daily', 'z:dpc', 'w'); e('s:daily', 'z:ap a:insp z:ce z:ir', 'r');
+  e('s:permreq', 'z:pr a:ag', 'w'); e('s:permreq', 'a:ptyp', 'r');
+  e('s:inspreq', 'z:ir', 'w');
+  e('s:todo', 'a:todo z:td', 'w'); e('s:todo', 'a:ipt a:pc', 'r');
+  e('s:deals', 'a:deal', 'w'); e('s:deals', 'a:cli a:ipt', 'r');
+  e('s:props', 'a:prop a:cli a:con z:pwt', 'w'); e('s:props', 'a:tt', 'r');
+  e('s:plist', 'a:proj a:pty a:cli a:prop', 'r');
+  e('s:status', 'a:proj z:pds', 'w');
+  e('s:w1', 'a:proj a:cli a:pty z:ww', 'w');
+  e('s:w2', 'a:proj a:ms a:pt', 'w'); e('s:w2', 'a:wft a:tt', 'r');
+  e('s:w3', 'a:prm a:rc a:insp a:ag', 'w');
+  e('s:w4', 'a:pa a:pt a:risk a:iss a:co a:pcom a:dr', 'w');
+  e('s:w5', 'a:proc a:asset', 'w');
+  e('s:w6', 'a:proj a:pa a:prop', 'w');
+  e('s:wl', 'a:wty a:ppr a:ipt a:ven a:len a:con', 'r');
+  e('s:mic', 'a:proj a:prm a:insp a:pt a:tt a:con a:pc z:wn', 'w'); e('s:mic', 'a:ms', 'r');
+  e('s:mtb', 'a:proj a:fee a:pt a:prm a:insp a:rc a:con a:pc z:wn', 'w'); e('s:mtb', 'a:wft a:tt', 'r');
+  e('s:u_ms', 'a:msch', 'w'); e('s:u_ms', 'a:ms', 'r');
+  e('s:u_pt', 'a:pt', 'w');
+  e('s:u_si', 'a:mtg a:ms a:call a:pt', 'w');
+  e('s:u_prop', 'a:pty', 'w');
+  e('s:u_child', 'a:proj a:pt', 'w');
+  e('s:u_gen', 'a:proj', 'w');
+  e('s:u_pay', 'a:pay', 'w');
+  e('s:u_exp', 'a:exp a:ven', 'w');
+  e('s:u_sub', 'a:con', 'w');
+  e('s:u_co', 'a:co', 'w');
+  e('s:u_pi', 'a:prm a:insp a:rc a:con a:pc', 'w');
+  e('s:u_cu', 'a:con', 'w');
+  e('s:u_wn', 'z:wn', 'w');
+  e('s:cal', 'z:ce', 'w'); e('s:cal', 'a:insp a:pt', 'r');
+  e('s:wins', 'z:ww a:proj', 'r');
+  e('s:contacts', 'a:con a:pc', 'w'); e('s:contacts', 'a:cli', 'r');
+  e('s:call', 'a:call', 'w'); e('s:call', 'a:con', 'r');
+  e('s:meet', 'a:mtg', 'w');
+  e('s:exec', 'a:proj a:len a:pay', 'w');
+  e('s:cresta', 'z:puh', 'w');
+  e('s:hand', 'z:ap', 'w');
+  e('s:dead', 'a:ent a:cert a:pf a:pb a:pli', 'd');
+
+  var empireRoutes = E.map(function (x) {
+    var c = N[x[1]].type === 'zite' ? 'z' : (x[2] === 'd' ? 'd' : 'a');
+    return { n: [x[0], x[1]], k: x[2], c: c };
+  });
+
+  var screenGroups = [
+    { title: 'Main menu', ids: ['s:score'] },
+    { title: 'Execute', ids: ['s:daily', 's:permreq', 's:inspreq', 's:todo'] },
+    { title: 'Deals and proposals', ids: ['s:deals', 's:props'] },
+    { title: 'Projects', ids: ['s:plist', 's:status'] },
+    { title: 'Setup wizard (EDP and MP3)', ids: ['s:w1', 's:w2', 's:w3', 's:w4', 's:w5', 's:w6', 's:wl'] },
+    { title: 'Intake forms', ids: ['s:mic', 's:mtb'] },
+    { title: 'Choose what to update', ids: ['s:u_ms', 's:u_pt', 's:u_si', 's:u_prop', 's:u_child', 's:u_gen', 's:u_pay', 's:u_exp', 's:u_sub', 's:u_co', 's:u_pi', 's:u_cu', 's:u_wn'] },
+    { title: 'View and do', ids: ['s:cal', 's:wins', 's:contacts', 's:call', 's:meet'] },
+    { title: 'Bottom of the menu', ids: ['s:exec'] },
+    { title: 'Outside the Empire screens', ids: ['s:cresta', 's:hand', 's:dead'] }
+  ];
+  var ziteIds = ['z:dpc', 'z:ap', 'z:ce', 'z:ir', 'z:pr', 'z:td', 'z:pwt', 'z:pds', 'z:ww', 'z:wn', 'z:puh'];
+  var atGroups = [
+    { title: 'Sales and people', ids: ['a:deal', 'a:prop', 'a:pli', 'a:cli', 'a:con', 'a:pc', 'a:ipt'] },
+    { title: 'Permits and inspections', ids: ['a:prm', 'a:rc', 'a:insp', 'a:ag', 'a:ptyp', 'a:ent', 'a:cert'] },
+    { title: 'Projects and schedule', ids: ['a:proj', 'a:pty', 'a:pt', 'a:ms', 'a:msch', 'a:tt', 'a:wft', 'a:wty', 'a:ppr'] },
+    { title: 'Field and operations', ids: ['a:todo', 'a:iss', 'a:pa', 'a:dr', 'a:co', 'a:risk', 'a:pcom', 'a:mtg', 'a:call', 'a:proc', 'a:asset', 'a:pf'] },
+    { title: 'Money', ids: ['a:pay', 'a:exp', 'a:ven', 'a:len', 'a:fee', 'a:pb'] },
+    { title: 'Not used by Zite (29)', ids: unusedIds, chips: true }
+  ];
+
+  var countScreens = screenGroups.reduce(function (s, g) { return s + g.ids.filter(function (id) { return N[id].type === 'screen'; }).length; }, 0);
+
+  /* ---------- All apps and connections ---------- */
+  function ap(id, label, o) { o.type = 'app'; return add(id, label, o); }
+  ap('ap:emp', 'Empire Project Command Center', { desc: 'The team command center, sign-in required. The only Zite app that reads or writes Project Command Center.', notes: ['Switch to the Empire app view for every screen and table.'] });
+  ap('ap:cre', 'Cresta Cottages Update Hub', { desc: 'Open to outside users. Saves to Cresta Cottages Development. Project updates are also saved in the Empire workspace database.', notes: ['Uses the same integration name as the Empire app.', '22 tables connected, 20 used by the code.'] });
+  ap('ap:eh', 'Easthaven Command Center', { desc: 'Open to outside users. Saves to Easthaven Townes Development. Loaded 1,019 schedule items on Nov 27, so the connection works.', notes: ['Its integration name is set only in the empty "Cresta Cottages Update Hub" workspace. Deleting that workspace would most likely break this app.', '20 tables connected, 18 used by the code.'], flags: [fl('key', 'Depends on a setting stored in an empty workspace.')] });
+  ap('ap:cci', 'Cresta Check-In Form', { desc: 'Older app marked "Needs update", built Jun to Jul 2026.' });
+  ap('ap:dcf', 'Dream Capture Form', { desc: 'Older app marked "Needs update", built Jun to Jul 2026.' });
+  ap('ap:elt', 'Empire Lead Tracker', { desc: 'Older app marked "Needs update", built Jun to Jul 2026.' });
+  ap('ap:et', 'Entitlement Tracker', { desc: 'Older app marked "Needs update", built Jun to Jul 2026.' });
+  ap('ap:vrm', 'Vendor Registry Manager', { desc: 'Older app marked "Needs update", built Jun to Jul 2026.' });
+  ap('ap:dd', 'Development Discovery Start Form', { desc: 'Public form. Saves entries in its own Zite database and sends emails. No Airtable.' });
+  ap('ap:ur', 'Utility Request Form', { desc: 'Public form with a dashboard page. Saves entries in its own Zite database and sends emails. No Airtable.' });
+  ap('ap:orf', 'Online Request Forms (4 apps)', { desc: 'Dream Home Planner, Dream Home Discovery, Planning Discovery Form, New Construction Request. Saved in their own Zite databases. No Airtable.', notes: ['Only Planning Discovery and New Construction Request use Gmail.'] });
+  ap('ap:fel', 'Empire Fellowship Application', { desc: 'Public form. Saves entries in its own Zite database and sends emails. No Airtable.' });
+  ap('ap:mtbf', 'MTB forms (3 apps)', { desc: 'Consulting Fit Finder, Collab Connect, DVM Evaluation Form. Saved in their own Zite databases and send emails. No Airtable.' });
+  ap('ap:fo', 'Fillout forms (2)', { muted: true, desc: 'Empire Lead & Opportunity Tracker; Project Entitlements, Permits and Inspections Tracker. Both are empty (no questions) and connected to nothing.' });
+
+  function cn(id, label, c, o) { o.type = 'conn'; o.c = c; return add(id, label, o); }
+  cn('c:lp', 'Airtable list pages (5)', 'a', { type: 'air', desc: 'Published interface pages: Contacts, Projects Portfolio Overview, Master Schedule Overview, Project Field Execution & Financials Overview, Permitting & Entitlements Overview by Project.', notes: ['All five let people add and edit records directly in Airtable.', 'The Contacts page was added Nov 26.'] });
+  cn('c:type', 'Typing directly in Airtable', 'a', { desc: 'Anyone with editor access can type straight into the base.' });
+  cn('c:auto', 'Airtable automations (12)', 'a', { muted: true, desc: 'All 12 are switched off and never published. None has ever run.' });
+  cn('c:df', 'Airtable draft forms (6)', 'a', { muted: true, desc: 'Project Creation Form, New Client, Create & Configure Workflow Template, Direct Project Creation, Draw Request Entry, Create Custom Workflow Template. Not usable until published.' });
+  cn('c:edp', 'Airtable login "EDP Team"', 'a', { desc: 'The one Airtable connection in Zite, added Jun 23, 2026. Every Zite app that uses Airtable goes through it, each to its own base.', notes: ['Which Airtable account it signs in as is not shown in Zite.'] });
+  cn('c:edb', 'Empire workspace database', 'z', { desc: 'The Zite database shared by the apps in the Empire workspace. 11 tables. Holds the data that never reaches Airtable.', notes: ['Switch to the Empire app view to see each table.', 'Easthaven Command Center does not use it.'] });
+  cn('c:odb', 'Databases in the other workspaces', 'z', { desc: 'Each public form saves its entries in the Zite database of its own workspace.' });
+  cn('c:gm', 'Gmail (3 connections)', 'm', { desc: 'Added Jul 3, 2026. Used by the public forms to send emails.' });
+  cn('c:anth', 'Anthropic "Zite\'s Anthropic"', 'm', { muted: true, desc: 'Added Nov 25, 2026, in the Empire workspace settings. No app code calls it yet.' });
+
+  function bs(id, label, o) { o.type = o.type || 'base'; return add(id, label, o); }
+  bs('b:pcc', 'Project Command Center', { desc: '70 tables: 31 written by Zite screens, 5 read only, 5 written only by code no screen opens, 29 not used by Zite.', notes: ['Switch to the Empire app view to see each table.'] });
+  bs('b:cre', 'Cresta Cottages Development', { desc: 'Used by the Cresta Cottages Update Hub and the older Cresta Check-In Form.', notes: ['Record counts were not checked.'] });
+  bs('b:eh', 'Easthaven Townes Development', { desc: 'Used by Easthaven Command Center.', notes: ['Most of its tables share table IDs with the Cresta base, which fits one base having been copied from the other.', 'Record counts were not checked.'] });
+  bs('b:dc', 'Dream Catcher', { desc: 'Used by the older Dream Capture Form.' });
+  bs('b:lead', 'Empire Lead & Opportunity Tracker', { desc: 'Used by the older Empire Lead Tracker.' });
+  bs('b:ent', 'Project Entitlements, Permits & Inspections Tracker', { desc: 'Used by the older Entitlement Tracker.' });
+  bs('b:ven', 'Empire Vendor, Partner & Subcontractor Registry', { desc: 'Used by the older Vendor Registry Manager.' });
+  bs('b:mail', 'Emails the forms send', { type: 'mail', desc: 'Confirmation and notice emails from the public forms.' });
+
+  function rt(nodes, c) { return { n: nodes, k: 'w', c: c }; }
+  var appRoutes = [
+    rt(['ap:emp', 'c:edp', 'b:pcc'], 'a'), rt(['ap:emp', 'c:edb'], 'z'),
+    rt(['ap:cre', 'c:edp', 'b:cre'], 'a'), rt(['ap:cre', 'c:edb'], 'z'),
+    rt(['ap:eh', 'c:edp', 'b:eh'], 'a'),
+    rt(['ap:cci', 'c:edp', 'b:cre'], 'a'), rt(['ap:dcf', 'c:edp', 'b:dc'], 'a'),
+    rt(['ap:elt', 'c:edp', 'b:lead'], 'a'), rt(['ap:et', 'c:edp', 'b:ent'], 'a'),
+    rt(['ap:vrm', 'c:edp', 'b:ven'], 'a'),
+    rt(['ap:dd', 'c:odb'], 'z'), rt(['ap:dd', 'c:gm', 'b:mail'], 'm'),
+    rt(['ap:ur', 'c:odb'], 'z'), rt(['ap:ur', 'c:gm', 'b:mail'], 'm'),
+    rt(['ap:orf', 'c:odb'], 'z'), rt(['ap:orf', 'c:gm', 'b:mail'], 'm'),
+    rt(['ap:fel', 'c:odb'], 'z'), rt(['ap:fel', 'c:gm', 'b:mail'], 'm'),
+    rt(['ap:mtbf', 'c:odb'], 'z'), rt(['ap:mtbf', 'c:gm', 'b:mail'], 'm'),
+    rt(['c:lp', 'b:pcc'], 'a'), rt(['c:type', 'b:pcc'], 'a')
+  ];
+
+  var VIEWS = {
+    empire: {
+      id: 'empire', gap: 80, kind: 'flow',
+      columns: [
+        { key: 'z', title: 'Stays in the Zite database', sub: 'Never reaches Airtable', width: 168, align: 1, groups: [{ ids: ziteIds }] },
+        { key: 's', title: 'Empire app screens', sub: 'In menu order', width: 214, groups: screenGroups },
+        { key: 'a', title: 'Airtable: Project Command Center', sub: '70 tables', width: 206, groups: atGroups }
+      ],
+      routes: empireRoutes,
+      intro: {
+        title: 'Click a screen or a table',
+        text: 'Solid lines show where a screen saves. Dashed lines show what it only reads. Amber tables on the left stay in the Zite database and never reach Airtable.',
+        stats: [['Screens and sections', countScreens], ['Airtable tables written by Zite', 31], ['Read only', 5], ['Written only by code no screen opens', 5], ['Not used by Zite', 29], ['Zite database tables', 11]],
+        tryIds: ['s:mic', 's:daily', 's:contacts', 'a:pay', 'a:prm']
+      }
+    },
+    apps: {
+      id: 'apps', gap: 80, kind: 'routes',
+      columns: [
+        { key: 'p', title: 'Zite apps', sub: '18 apps and 2 Fillout forms', width: 214, rel: 'Apps', groups: [
+          { title: 'Empire workspace', ids: ['ap:emp', 'ap:cre', 'ap:eh'] },
+          { title: 'Older apps, marked Needs update', ids: ['ap:cci', 'ap:dcf', 'ap:elt', 'ap:et', 'ap:vrm'] },
+          { title: 'Public forms', ids: ['ap:dd', 'ap:ur', 'ap:orf', 'ap:fel', 'ap:mtbf'] },
+          { title: 'Fillout', ids: ['ap:fo'] }] },
+        { key: 'c', title: 'How they connect', sub: 'Integrations, databases and Airtable itself', width: 206, rel: 'Connects through', groups: [
+          { title: 'Inside Airtable', ids: ['c:lp', 'c:type', 'c:auto', 'c:df'] },
+          { title: 'Airtable connection', ids: ['c:edp'] },
+          { title: 'Zite databases', ids: ['c:edb', 'c:odb'] },
+          { title: 'Other connections', ids: ['c:gm', 'c:anth'] }] },
+        { key: 'b', title: 'Where the data ends up', sub: 'Airtable bases and email', width: 214, rel: 'Data ends up in', groups: [
+          { title: 'Airtable bases', ids: ['b:pcc', 'b:cre', 'b:eh', 'b:dc', 'b:lead', 'b:ent', 'b:ven'] },
+          { title: 'Email', ids: ['b:mail'] }] }
+      ],
+      routes: appRoutes,
+      intro: {
+        title: 'Click an app, a connection or a base',
+        text: 'One Airtable login, EDP Team, serves every Zite app that uses Airtable, and each app points at its own base. Only the Empire app reads or writes Project Command Center.',
+        stats: [['Zite apps', 18], ['Fillout forms (empty)', 2], ['Airtable bases reached', 7], ['Airtable automations running', 0]],
+        tryIds: ['ap:eh', 'c:edp', 'b:pcc', 'c:edb']
+      }
+    }
+  };
+
+  /* A two-column view of only the Zite database links, for the static picture. */
+  function ziteOnlyView() {
+    var routes = empireRoutes.filter(function (r) { return r.c === 'z'; });
+    var used = {}; routes.forEach(function (r) { used[r.n[0]] = 1; });
+    var groups = screenGroups.map(function (g) { return { title: g.title, ids: g.ids.filter(function (id) { return used[id]; }) }; })
+      .filter(function (g) { return g.ids.length; });
+    return {
+      id: 'zite', gap: 110, kind: 'flow',
+      columns: [
+        { key: 's', title: 'Screens that save or read it', width: 250, groups: groups },
+        { key: 'z', title: 'Zite database (Empire workspace)', sub: 'None of this reaches Airtable', width: 230, align: 0, groups: [{ ids: ziteIds }] }
+      ],
+      routes: routes
+    };
+  }
+
+  /* ---------- Renderer ---------- */
+  function h(tag, cls, text) {
+    var x = document.createElement(tag);
+    if (cls) x.className = cls;
+    if (text != null) x.textContent = text;
+    return x;
+  }
+
+  function nodeClass(n) {
+    var c = 't-' + n.type;
+    if (n.use) c += ' u-' + n.use;
+    if (n.c) c += ' c-' + n.c;
+    if (n.dead) c += ' is-dead';
+    if (n.muted) c += ' is-muted';
+    return c;
+  }
+
+  function nodeEl(n, chip) {
+    var b = h('button', 'node ' + (chip ? 'chip ' : '') + nodeClass(n));
+    b.type = 'button';
+    b.dataset.id = n.id;
+    b.appendChild(h('span', 'lb', chip ? n.label : (n.short || n.label)));
+    if (!chip) {
+      if (n.use === 'r') b.appendChild(h('span', 'tag', 'read only'));
+      if (n.use === 'd') b.appendChild(h('span', 'tag', 'dead code'));
+      if (n.flags && n.flags.length) {
+        var f = h('span', 'fl');
+        n.flags.forEach(function (x) { var i = h('i', x.t); i.title = FLAG_NAMES[x.t]; f.appendChild(i); });
+        b.appendChild(f);
+      }
+      if (n.rows != null) b.appendChild(h('span', 'ct', String(n.rows)));
+    }
+    b.title = n.label + (n.rows != null ? ' (' + n.rows + (n.rows === 1 ? ' row)' : ' rows)') : '');
+    return b;
+  }
+
+  function mount(inner, view, opts) {
+    opts = opts || {};
+    inner.innerHTML = '';
+    inner.className = 'map-inner view-' + view.id + (opts.isStatic ? ' is-static' : '');
+    var svg = document.createElementNS(SVGNS, 'svg');
+    svg.setAttribute('class', 'links');
+    svg.setAttribute('aria-hidden', 'true');
+    inner.appendChild(svg);
+
+    var cols = h('div', 'cols');
+    cols.style.gridTemplateColumns = view.columns.map(function (c) { return c.width + 'px'; }).join(' ');
+    cols.style.setProperty('--gap', (view.gap || 80) + 'px');
+    var colOf = {}, els = {}, alignBoxes = [];
+
+    view.columns.forEach(function (c, ci) {
+      var col = h('section', 'col col-' + c.key);
+      var hd = h('header', 'col-hd');
+      hd.appendChild(h('h3', null, c.title));
+      if (c.sub) hd.appendChild(h('p', null, c.sub));
+      col.appendChild(hd);
+      c.groups.forEach(function (g) {
+        var grp = h('div', 'grp');
+        if (g.title) grp.appendChild(h('h4', null, g.title));
+        var box = h('div', g.chips ? 'chips' : 'nodes');
+        g.ids.forEach(function (id) {
+          colOf[id] = ci;
+          var b = nodeEl(N[id], g.chips);
+          els[id] = b;
+          box.appendChild(b);
+        });
+        grp.appendChild(box);
+        col.appendChild(grp);
+        if (c.align != null) alignBoxes.push({ box: box, ids: g.ids, to: c.align });
+      });
+      cols.appendChild(col);
+    });
+    inner.appendChild(cols);
+
+    var routes = view.routes;
+    var segs = [], segIndex = {}, nodeRoutes = {};
+    routes.forEach(function (r, ri) {
+      r.n.forEach(function (id) { (nodeRoutes[id] = nodeRoutes[id] || []).push(ri); });
+      for (var i = 0; i < r.n.length - 1; i++) {
+        var key = r.n[i] + '|' + r.n[i + 1] + '|' + r.k + '|' + r.c;
+        var s = segIndex[key];
+        if (!s) { s = { a: r.n[i], b: r.n[i + 1], k: r.k, c: r.c, routes: [], path: null }; segIndex[key] = s; segs.push(s); }
+        s.routes.push(ri);
+      }
+    });
+
+    function align(ab) {
+      ab.box.classList.remove('placed');
+      ab.box.style.height = '';
+      ab.ids.forEach(function (id) { els[id].style.top = ''; });
+      var boxTop = ab.box.getBoundingClientRect().top;
+      var items = ab.ids.map(function (id, i) {
+        var el = els[id], hgt = el.offsetHeight, ys = [];
+        (nodeRoutes[id] || []).forEach(function (ri) {
+          routes[ri].n.forEach(function (o) {
+            if (o !== id && colOf[o] === ab.to && els[o]) {
+              var r = els[o].getBoundingClientRect();
+              ys.push(r.top + r.height / 2 - boxTop);
+            }
+          });
+        });
+        var want = ys.length ? ys.reduce(function (p, q) { return p + q; }, 0) / ys.length - hgt / 2 : null;
+        return { el: el, h: hgt, want: want, i: i };
+      });
+      items.sort(function (p, q) {
+        var a = p.want == null ? 1e9 + p.i : p.want, b = q.want == null ? 1e9 + q.i : q.want;
+        return a - b;
+      });
+      var y = 0, gap = 6;
+      items.forEach(function (it) {
+        var top = Math.max(it.want == null ? y : it.want, y);
+        it.el.style.top = top + 'px';
+        y = top + it.h + gap;
+      });
+      ab.box.classList.add('placed');
+      ab.box.style.height = y + 'px';
+    }
+
+    function draw() {
+      alignBoxes.forEach(align);
+      var base = inner.getBoundingClientRect();
+      var W = inner.offsetWidth, H = inner.offsetHeight;
+      svg.setAttribute('width', W);
+      svg.setAttribute('height', H);
+      svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+      segs.forEach(function (s) {
+        var ea = els[s.a], eb = els[s.b];
+        if (!ea || !eb) return;
+        var L = ea, R = eb;
+        if (colOf[s.a] > colOf[s.b]) { L = eb; R = ea; }
+        var lr = L.getBoundingClientRect(), rr = R.getBoundingClientRect();
+        var x1 = lr.right - base.left, y1 = lr.top + lr.height / 2 - base.top;
+        var x2 = rr.left - base.left, y2 = rr.top + rr.height / 2 - base.top;
+        var dx = (x2 - x1) * 0.5;
+        if (!s.path) {
+          s.path = document.createElementNS(SVGNS, 'path');
+          s.path.setAttribute('class', 'lk lk-' + s.c + (s.k === 'r' ? ' lk-r' : ''));
+          svg.appendChild(s.path);
+        }
+        s.path.setAttribute('d', 'M' + x1.toFixed(1) + ',' + y1.toFixed(1) + ' C' + (x1 + dx).toFixed(1) + ',' + y1.toFixed(1) + ' ' + (x2 - dx).toFixed(1) + ',' + y2.toFixed(1) + ' ' + x2.toFixed(1) + ',' + y2.toFixed(1));
+      });
+    }
+
+    function setActive(ids, primary, showReads) {
+      var ids2 = ids || [];
+      Object.keys(els).forEach(function (id) { els[id].classList.remove('on', 'sel'); });
+      segs.forEach(function (s) { if (s.path) s.path.classList.remove('on'); });
+      if (!ids2.length) { inner.classList.remove('has-active'); return; }
+      var actR = {}, actN = {};
+      ids2.forEach(function (id) {
+        actN[id] = 1;
+        (nodeRoutes[id] || []).forEach(function (ri) {
+          if (!showReads && routes[ri].k === 'r') return;
+          actR[ri] = 1;
+        });
+      });
+      Object.keys(actR).forEach(function (ri) { routes[ri].n.forEach(function (n) { actN[n] = 1; }); });
+      Object.keys(actN).forEach(function (id) { if (els[id]) els[id].classList.add('on'); });
+      segs.forEach(function (s) {
+        if (s.path && s.routes.some(function (ri) { return actR[ri]; })) s.path.classList.add('on');
+      });
+      if (primary && els[primary]) els[primary].classList.add('sel');
+      inner.classList.add('has-active');
+    }
+
+    function markMatches(ids) {
+      Object.keys(els).forEach(function (id) { els[id].classList.remove('match'); });
+      (ids || []).forEach(function (id) { if (els[id]) els[id].classList.add('match'); });
+    }
+
+    return { draw: draw, setActive: setActive, markMatches: markMatches, els: els, colOf: colOf, view: view };
+  }
+
+  /* ---------- Legend ---------- */
+  function lineSample(color, dash) {
+    var s = '<svg width="26" height="8" aria-hidden="true"><line x1="1" y1="4" x2="25" y2="4" style="stroke:' + color + ';stroke-width:2' + (dash ? ';stroke-dasharray:' + dash : '') + '"/></svg>';
+    return s;
+  }
+  function renderLegend(el, viewId) {
+    var items;
+    if (viewId === 'apps') {
+      items = [
+        lineSample('var(--at)') + 'Airtable',
+        lineSample('var(--zt)') + 'Zite database',
+        lineSample('var(--mail)') + 'Email',
+        '<b class="sw sw-muted"></b>Off, empty or unused',
+        '<span class="fl"><i class="key"></i></span>Needs attention'
+      ];
+    } else {
+      items = [
+        lineSample('var(--at)') + 'Saves to Airtable',
+        lineSample('var(--zt)') + 'Saves to the Zite database',
+        lineSample('var(--muted)', '5 4') + 'Reads only',
+        lineSample('var(--dead)', '2 3') + 'Code no screen opens',
+        '<span class="fl"><i class="del"></i></span>Saving deletes rows',
+        '<span class="fl"><i class="uns"></i></span>A field is not saved',
+        '<span class="fl"><i class="key"></i></span>Holds or sends logins'
+      ];
+    }
+    el.innerHTML = items.map(function (x) { return '<span>' + x + '</span>'; }).join('');
+  }
+
+  /* ---------- Detail panel ---------- */
+  var KIND = { zite: 'Zite database table', screen: 'Empire app screen', outside: 'Outside the Empire screens', app: 'Zite app', conn: 'Connection', air: 'Inside Airtable', base: 'Airtable base', mail: 'Email' };
+  var USE = { w: 'Written by a Zite screen', r: 'Read by Zite, never written', d: 'Written only by code no screen opens', u: 'Not used by Zite' };
+
+  function relList(title, ids) {
+    var wrap = h('div', 'relwrap');
+    wrap.appendChild(h('h3', null, title + ' (' + ids.length + ')'));
+    var box = h('div', 'rel');
+    ids.forEach(function (id) {
+      var n = N[id];
+      var b = h('button', 'relbtn ' + nodeClass(n), n.label);
+      b.type = 'button';
+      b.dataset.go = id;
+      box.appendChild(b);
+    });
+    wrap.appendChild(box);
+    return wrap;
+  }
+
+  function uniq(a) { var s = {}; return a.filter(function (x) { if (s[x]) return false; s[x] = 1; return true; }); }
+
+  function renderPanel(panel, ctl, id, matches) {
+    var view = ctl.view;
+    panel.innerHTML = '';
+    var close = h('button', 'close', 'Close');
+    close.type = 'button';
+    close.dataset.close = '1';
+    if (!id) {
+      panel.classList.remove('has-sel');
+      if (matches && matches.length) {
+        panel.appendChild(h('p', 'kind', 'Search'));
+        panel.appendChild(h('h2', null, matches.length + (matches.length === 1 ? ' match' : ' matches')));
+        panel.appendChild(relList('Click one to see its connections', matches));
+        return;
+      }
+      var it = view.intro;
+      panel.appendChild(h('p', 'kind', 'How to read this'));
+      panel.appendChild(h('h2', null, it.title));
+      panel.appendChild(h('p', null, it.text));
+      var dl = h('dl', 'stats');
+      it.stats.forEach(function (s) {
+        var d = h('div');
+        d.appendChild(h('dt', null, s[0]));
+        d.appendChild(h('dd', null, String(s[1])));
+        dl.appendChild(d);
+      });
+      panel.appendChild(dl);
+      panel.appendChild(relList('Try one', it.tryIds));
+      return;
+    }
+    var n = N[id];
+    panel.classList.add('has-sel');
+    panel.appendChild(close);
+    var kind = KIND[n.type] || '';
+    if (n.type === 'at') kind = 'Airtable table, ' + USE[n.use];
+    panel.appendChild(h('p', 'kind', kind));
+    panel.appendChild(h('h2', null, n.label));
+    if (n.rows != null) panel.appendChild(h('p', 'meta', n.rows + (n.rows === 1 ? ' row' : ' rows') + ' on Nov 27'));
+    if (n.desc) panel.appendChild(h('p', null, n.desc));
+    if (n.flags && n.flags.length) {
+      var ul = h('ul', 'flags');
+      n.flags.forEach(function (f) {
+        var li = h('li');
+        var s = h('span', 'fl'); s.appendChild(h('i', f.t)); li.appendChild(s);
+        li.appendChild(h('span', null, f.text));
+        ul.appendChild(li);
+      });
+      panel.appendChild(ul);
+    }
+
+    var routes = view.routes;
+    if (view.kind === 'flow') {
+      var out = { w: [], r: [] }, inn = { w: [], r: [] };
+      routes.forEach(function (r) {
+        var k = r.k === 'r' ? 'r' : 'w';
+        if (r.n[0] === id) out[k].push(r.n[1]);
+        if (r.n[1] === id) inn[k].push(r.n[0]);
+      });
+      var isTarget = n.type === 'at' || n.type === 'zite';
+      if (!isTarget) {
+        var wa = out.w.filter(function (x) { return N[x].type === 'at'; }), wz = out.w.filter(function (x) { return N[x].type === 'zite'; });
+        var ra = out.r.filter(function (x) { return N[x].type === 'at'; }), rz = out.r.filter(function (x) { return N[x].type === 'zite'; });
+        if (wa.length) panel.appendChild(relList(n.dead ? 'Would write to' : 'Saves to Airtable', wa));
+        if (wz.length) panel.appendChild(relList('Saves to the Zite database', wz));
+        if (ra.length) panel.appendChild(relList('Reads from Airtable', ra));
+        if (rz.length) panel.appendChild(relList('Reads from the Zite database', rz));
+      } else {
+        if (inn.w.length) panel.appendChild(relList(n.use === 'd' ? 'Written only by' : 'Written by', inn.w));
+        if (inn.r.length) panel.appendChild(relList('Read by', inn.r));
+        if (!inn.w.length && !inn.r.length && n.type === 'at') panel.appendChild(h('p', 'muted', 'No Zite screen reads or writes this table.'));
+      }
+    } else {
+      var byCol = {};
+      routes.forEach(function (r) {
+        if (r.n.indexOf(id) < 0) return;
+        r.n.forEach(function (o) {
+          if (o === id) return;
+          var ci = ctl.colOf[o];
+          (byCol[ci] = byCol[ci] || []).push(o);
+        });
+      });
+      var any = false;
+      view.columns.forEach(function (c, ci) {
+        if (byCol[ci] && ctl.colOf[id] !== ci) { panel.appendChild(relList(c.rel, uniq(byCol[ci]))); any = true; }
+      });
+      if (!any) panel.appendChild(h('p', 'muted', 'Not connected to anything.'));
+    }
+
+    if (n.notes && n.notes.length) {
+      panel.appendChild(h('h3', null, 'Notes'));
+      var nl = h('ul', 'notes');
+      n.notes.forEach(function (t) { nl.appendChild(h('li', null, t)); });
+      panel.appendChild(nl);
+    }
+  }
+
+  /* ---------- Interactive page ---------- */
+  function app() {
+    var inner = document.getElementById('map');
+    var panel = document.getElementById('panel');
+    var q = document.getElementById('q');
+    var reads = document.getElementById('reads');
+    var readsWrap = document.getElementById('reads-wrap');
+    var legend = document.getElementById('legend');
+    var tabs = Array.prototype.slice.call(document.querySelectorAll('[data-view]'));
+    var st = { ctl: null, pinned: null, hover: null, timer: 0 };
+
+    function matches() {
+      var s = q.value.trim().toLowerCase();
+      if (s.length < 2) return [];
+      return Object.keys(st.ctl.els).filter(function (id) {
+        var n = N[id];
+        return (n.label + ' ' + (n.short || '')).toLowerCase().indexOf(s) >= 0;
+      });
+    }
+
+    function refresh() {
+      var m = matches();
+      var focus = st.pinned ? [st.pinned] : (st.hover ? [st.hover] : m);
+      inner.classList.toggle('noreads', !reads.checked);
+      st.ctl.setActive(focus, st.pinned || st.hover, reads.checked);
+      st.ctl.markMatches(m);
+      renderPanel(panel, st.ctl, st.pinned || st.hover, m);
+    }
+
+    function setView(v) {
+      if (!VIEWS[v]) v = 'empire';
+      st.pinned = null; st.hover = null; q.value = '';
+      st.ctl = mount(inner, VIEWS[v]);
+      tabs.forEach(function (t) { t.setAttribute('aria-selected', t.dataset.view === v ? 'true' : 'false'); });
+      readsWrap.hidden = v !== 'empire';
+      renderLegend(legend, v);
+      st.ctl.draw();
+      refresh();
+      try { if (location.hash !== '#' + v) history.replaceState(null, '', '#' + v); } catch (err) { /* sandboxed frame */ }
+    }
+
+    tabs.forEach(function (t) { t.addEventListener('click', function () { setView(t.dataset.view); }); });
+    q.addEventListener('input', function () { st.pinned = null; refresh(); });
+    reads.addEventListener('change', refresh);
+
+    inner.addEventListener('mouseover', function (ev) {
+      var b = ev.target.closest('.node');
+      clearTimeout(st.timer);
+      if (b) {
+        if (st.hover !== b.dataset.id) { st.hover = b.dataset.id; if (!st.pinned) refresh(); }
+      } else if (st.hover) {
+        st.timer = setTimeout(function () { st.hover = null; if (!st.pinned) refresh(); }, 160);
+      }
+    });
+    inner.addEventListener('mouseleave', function () {
+      clearTimeout(st.timer);
+      if (st.hover) { st.hover = null; if (!st.pinned) refresh(); }
+    });
+    inner.addEventListener('focusin', function (ev) {
+      var b = ev.target.closest('.node');
+      if (b && !st.pinned) { st.hover = b.dataset.id; refresh(); }
+    });
+    inner.addEventListener('click', function (ev) {
+      var b = ev.target.closest('.node');
+      if (b) { st.pinned = st.pinned === b.dataset.id ? null : b.dataset.id; }
+      else { st.pinned = null; }
+      st.hover = null;
+      refresh();
+    });
+    panel.addEventListener('click', function (ev) {
+      var go = ev.target.closest('[data-go]');
+      if (go) {
+        st.pinned = go.dataset.go; st.hover = null; refresh();
+        var el = st.ctl.els[st.pinned];
+        if (el) { try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch (err) { el.scrollIntoView(); } }
+        return;
+      }
+      if (ev.target.closest('[data-close]')) { st.pinned = null; st.hover = null; refresh(); }
+    });
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape') { st.pinned = null; st.hover = null; refresh(); }
+    });
+
+    var raf = 0;
+    window.addEventListener('resize', function () {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(function () { if (st.ctl) st.ctl.draw(); });
+    });
+
+    var start = (location.hash || '').replace('#', '');
+    setView(start === 'apps' ? 'apps' : 'empire');
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { st.ctl.draw(); });
+  }
+
+  /* ---------- Static picture ---------- */
+  function mountStatic(inner, view) {
+    var ctl = mount(inner, view, { isStatic: true });
+    function done() {
+      ctl.draw();
+      var d = document.documentElement, pg = document.querySelector('.page');
+      var w = pg ? pg.offsetLeft + Math.max(pg.offsetWidth, pg.scrollWidth) : d.scrollWidth;
+      document.body.setAttribute('data-w', String(Math.ceil(w)));
+      document.body.setAttribute('data-h', String(Math.ceil(d.scrollHeight)));
+    }
+    done();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(done);
+    return ctl;
+  }
+
+  window.ZMAP = { N: N, VIEWS: VIEWS, ziteOnlyView: ziteOnlyView, mount: mount, mountStatic: mountStatic, renderLegend: renderLegend, app: app, FLAG_NAMES: FLAG_NAMES };
+})();
+</script>
+<script>ZMAP.app();</script>
+</body>
+</html>
